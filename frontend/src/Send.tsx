@@ -43,7 +43,8 @@ export default function Send() {
     pcs.current[pidOf.current[rid]]?.close();
     ridOf.current[pid] = rid; pidOf.current[rid] = pid; const ctrl = newCtrl(); ctrls.current[rid] = ctrl; upd(rid, { state: "connecting", total });
     filesOf.current[rid] ??= filesRef.current; batchOf.current[rid] ??= 0;
-    const pc = new RTCPeerConnection({ iceServers: await iceServers() }); pcs.current[pid] = pc;
+    const forceRelay = new URLSearchParams(location.search).has("relay");   // /send?relay=1 : test that the TURN relay works
+    const pc = new RTCPeerConnection({ iceServers: await iceServers(), iceTransportPolicy: forceRelay ? "relay" : "all" }); pcs.current[pid] = pc;
     pc.onicecandidate = e => e.candidate && sig.current.send(pid, "ice", e.candidate);
     const dc = pc.createDataChannel("f"); dcs.current[rid] = dc;
     dc.onopen = () => dc.send(JSON.stringify({ t: "manifest", batch: batchOf.current[rid], files: filesOf.current[rid].map(f => ({ name: f.name, size: f.size })) }));
