@@ -20,4 +20,6 @@ SESSION_TTL = 600
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "*")
 STUN_URL = os.getenv("STUN_URL", "stun:stun.l.google.com:19302")
 TURN_URL = os.getenv("TURN_URL", "")
-TURN_SECRET = os.getenv("TURN_SECRET", "")
+TURN_SECRET = os.getenv("TURN_SECRET", "")           # coturn use-auth-secret
+TURN_USERNAME = os.getenv("TURN_USERNAME", "")       # or a provider's static credentials
+TURN_CREDENTIAL = os.getenv("TURN_CREDENTIAL", "")

@@ -12,15 +12,17 @@ export default function Receive() {
   const [files, setFiles] = useState<{ name: string; size: number }[] | null>(null);
   const [prog, setProg] = useState({ got: 0, total: 0, bps: 0 }); const [busy, setBusy] = useState(false), [done, setDone] = useState(false), [note, setNote] = useState(""), [pickErr, setPickErr] = useState("");
   const rx = useRef<ReturnType<typeof createReceiver>>(), keyRef = useRef<CryptoKey>(), dcRef = useRef<RTCDataChannel>(), stopped = useRef(false);
-  const batchRef = useRef(0), dirRef = useRef<any>(null);
+  const batchRef = useRef(0), dirRef = useRef<any>(null), iceQ = useRef<RTCIceCandidateInit[]>([]);
   const wsRef = useRef<WebSocket>(), pcRef = useRef<RTCPeerConnection>(), rid = useRef(crypto.randomUUID());
 
+  async function flush() { const pc = pcRef.current; if (!pc || !pc.remoteDescription) return; while (iceQ.current.length) await pc.addIceCandidate(iceQ.current.shift()!).catch(() => {}); }
   function connect() {
-    wsRef.current?.close(); pcRef.current?.close();
+    wsRef.current?.close(); pcRef.current?.close(); pcRef.current = undefined; iceQ.current = [];
     const sg = openSignal(sid, `role=r&rid=${rid.current}`, async m => {
       if (m.type === "offer") {
         const pc = new RTCPeerConnection({ iceServers: await iceServers() }); pcRef.current = pc; setStage(s => Math.max(s, 1) as 1 | 2);
         pc.onicecandidate = e => e.candidate && sg.send("sender", "ice", e.candidate);
+        pc.onconnectionstatechange = () => { if (pc.connectionState === "failed" && !rx.current) { stopped.current = true; setFatal("error"); setMsg("Could not connect the two devices. Their networks may block direct connections and need a relay (TURN) server."); } };
         pc.ondatachannel = e => {
           const dc = e.channel; dcRef.current = dc;
           dc.onclose = () => { if (!stopped.current && rx.current) { setNote("Connection lost. Reconnecting…"); setTimeout(connect, 2000); } };
@@ -30,9 +32,9 @@ export default function Receive() {
             else { setFiles(j.files); batchRef.current = j.batch || 0; setStage(2); }
           };
         };
-        await pc.setRemoteDescription(m.data); await pc.setLocalDescription(await pc.createAnswer()); sg.send("sender", "answer", pc.localDescription);
+        await pc.setRemoteDescription(m.data); await flush(); await pc.setLocalDescription(await pc.createAnswer()); sg.send("sender", "answer", pc.localDescription);
       }
-      if (m.type === "ice") await pcRef.current?.addIceCandidate(m.data);
+      if (m.type === "ice") { iceQ.current.push(m.data); await flush(); }
     });
     wsRef.current = sg.ws;
     sg.ready.catch(() => { if (rx.current && !stopped.current) { setNote("Reconnecting…"); setTimeout(connect, 3000); } else setFatal("expired"); });

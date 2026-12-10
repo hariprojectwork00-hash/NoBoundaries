@@ -14,7 +14,7 @@ export default function Send() {
   const [pending, setPending] = useState<{ pid: string; rid: string }[]>([]); const [peers, setPeers] = useState<Record<string, P>>({}); const [err, setErr] = useState("");
   const pcs = useRef<Record<string, RTCPeerConnection>>({}), ctrls = useRef<Record<string, Ctrl>>({}), dcs = useRef<Record<string, RTCDataChannel>>({});
   const ridOf = useRef<Record<string, string>>({}), pidOf = useRef<Record<string, string>>({}), known = useRef(new Set<string>()), finished = useRef(new Set<string>());
-  const filesOf = useRef<Record<string, File[]>>({}), batchOf = useRef<Record<string, number>>({}), more = useRef<HTMLInputElement>(null), moreRid = useRef("");
+  const queued = useRef<Record<string, RTCIceCandidateInit[]>>({}), filesOf = useRef<Record<string, File[]>>({}), batchOf = useRef<Record<string, number>>({}), more = useRef<HTMLInputElement>(null), moreRid = useRef("");
   const sig = useRef<any>(null), keyRef = useRef<CryptoKey>(), filesRef = useRef<File[]>([]), timer = useRef<number>(), picker = useRef<HTMLInputElement>(null);
   const upd = (rid: string, v: Partial<P>) => setPeers(p => ({ ...p, [rid]: { ...(p[rid] ?? blank), ...v } }));
   const total = files.reduce((a, f) => a + f.size, 0), expired = url && left <= 0 && !Object.keys(peers).length && !pending.length;
@@ -29,8 +29,8 @@ export default function Send() {
       timer.current = window.setInterval(() => setLeft(x => Math.max(0, x - 1)), 1000);
       const sg = openSignal(s.id, `role=s&token=${s.token}`, async m => {
         if (m.type === "joined") { const rid = (m as any).rid || m.from!; if (known.current.has(rid)) approve(m.from!, rid); else setPending(p => [...p, { pid: m.from!, rid }]); }
-        if (m.type === "answer") await pcs.current[m.from!]?.setRemoteDescription(m.data);
-        if (m.type === "ice") await pcs.current[m.from!]?.addIceCandidate(m.data);
+        if (m.type === "answer") { const pc = pcs.current[m.from!]; await pc?.setRemoteDescription(m.data); for (const c of queued.current[m.from!] || []) await pc?.addIceCandidate(c).catch(() => {}); queued.current[m.from!] = []; }
+        if (m.type === "ice") { const pc = pcs.current[m.from!]; if (pc?.remoteDescription) await pc.addIceCandidate(m.data).catch(() => {}); else (queued.current[m.from!] ??= []).push(m.data); }
         if (m.type === "left") { setPending(p => p.filter(x => x.pid !== m.from)); const rid = ridOf.current[m.from!]; if (rid && pidOf.current[rid] === m.from && !finished.current.has(rid)) upd(rid, { state: "Receiver disconnected. Waiting for it to reconnect…" }); }
       });
       sig.current = sg; await sg.ready;
@@ -56,7 +56,7 @@ export default function Send() {
         catch (x: any) { if (!cc.superseded) upd(rid, { state: x.message === "Cancelled" ? "cancelled" : x.message + ". Waiting for the receiver to reconnect…" }); }
       }
     };
-    pc.onconnectionstatechange = async () => { if (pc.connectionState === "connected" && !finished.current.has(rid)) { const st = await pc.getStats(); st.forEach(r => { if (r.type === "candidate-pair" && r.nominated) { const l: any = st.get(r.localCandidateId); upd(rid, { state: "connected (" + (l?.candidateType === "relay" ? "relayed" : "direct") + ")" }); } }); } };
+    pc.onconnectionstatechange = async () => { if (pc.connectionState === "failed" && !finished.current.has(rid)) upd(rid, { state: "Connection failed. These networks may need a relay (TURN) server." }); if (pc.connectionState === "connected" && !finished.current.has(rid)) { const st = await pc.getStats(); st.forEach(r => { if (r.type === "candidate-pair" && r.nominated) { const l: any = st.get(r.localCandidateId); upd(rid, { state: "connected (" + (l?.candidateType === "relay" ? "relayed" : "direct") + ")" }); } }); } };
     await pc.setLocalDescription(await pc.createOffer()); sig.current.send(pid, "offer", pc.localDescription);
   }
   const pause = (rid: string) => { ctrls.current[rid].paused = true; upd(rid, { state: "paused" }); };
@@ -95,6 +95,6 @@ export default function Send() {
         <div className="devs"><span><Laptop size={30} />{deviceName()}</span><ArrowLeftRight size={20} /><span><Smartphone size={30} />{p.name}</span></div>
         {live(p.state) && p.total > 0 ? <><Progress pct={p.pct} sent={p.sent} total={p.total} bps={p.bps} />
           <div className="row">{p.state === "paused" ? <button className="blue" onClick={() => resume(id)}><Play size={14} /> Resume</button> : <button className="no" onClick={() => pause(id)}><Pause size={14} /> Pause</button>}<button className="danger" onClick={() => cancel(id)}><X size={14} /> Cancel</button></div></>
-          : <p className={/cancel|declin|lost|disconn/i.test(p.state) ? "err" : "s ctr"}>{/cancel|declin|lost|disconn/i.test(p.state) && <AlertCircle size={14} />} {p.state === "connecting" ? "Connecting… please wait while we establish a secure connection." : p.state}</p>}</div>))}</>}
+          : <p className={/cancel|declin|lost|disconn|failed/i.test(p.state) ? "err" : "s ctr"}>{/cancel|declin|lost|disconn|failed/i.test(p.state) && <AlertCircle size={14} />} {p.state === "connecting" ? "Connecting… please wait while we establish a secure connection." : p.state}</p>}</div>))}</>}
   </Shell>);
 }

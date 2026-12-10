@@ -14,8 +14,11 @@ def create_session(req):
 
 def ice(req):
     servers = [{"urls": settings.STUN_URL}]
-    if settings.TURN_URL and settings.TURN_SECRET:
+    urls = [u.strip() for u in settings.TURN_URL.split(",") if u.strip()]   # comma-separated list allowed
+    if urls and settings.TURN_SECRET:
         user = str(int(time.time()) + 3600)
         cred = base64.b64encode(hmac.new(settings.TURN_SECRET.encode(), user.encode(), hashlib.sha1).digest()).decode()
-        servers.append({"urls": settings.TURN_URL, "username": user, "credential": cred})
+        servers.append({"urls": urls, "username": user, "credential": cred})
+    elif urls and settings.TURN_USERNAME and settings.TURN_CREDENTIAL:
+        servers.append({"urls": urls, "username": settings.TURN_USERNAME, "credential": settings.TURN_CREDENTIAL})
     return JsonResponse({"iceServers": servers})
